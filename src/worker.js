@@ -19,6 +19,10 @@
 // - Message bodies are AES-256-GCM ciphertext produced in the browser. The Worker
 //   and Durable Objects only store and forward opaque blobs — neither can read
 //   the chat content.
+// - Presence names and typing indicators are ephemeral WebSocket frames that
+//   are ALSO AES-256-GCM ciphertext. The room object relays them tagged with a
+//   random per-socket id, keeps the latest "hello" blob in memory only, and
+//   never parses or persists them.
 // - Same-origin only: no wildcard CORS. Static assets and /api share the origin.
 // - Brute-force protection lives in a second Durable Object (LoginGuardDO) so
 //   no KV namespace is needed at all.
@@ -35,6 +39,10 @@ const ROOM_DO_NAME = 'room';
 const GUARD_DO_NAME = 'login-guard';
 const MSG_LIMIT = 500; // rows kept in the messages table
 const BACKLOG_LIMIT = 300; // rows replayed to a freshly connected socket
+const MAX_EPHEMERAL = 1024; // base64 chars per relayed hello/typing blob
+const MAX_CLIENT_FRAME = 4096; // raw WebSocket frame size accepted from a client
+const RELAY_MIN_INTERVAL_MS = 1000; // per-socket, per-type floor for relayed frames
+const RELAY_TYPES = new Set(['hello', 'typing']);
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -270,6 +278,9 @@ export class ChatRoomDO {
 		this.ctx = ctx;
 		this.env = env;
 		this.sessions = new Set();
+		// socket → { sid, hello, last: { [type]: ms } }. Memory only: the
+		// encrypted hello blob is never written to SQLite.
+		this.meta = new Map();
 	}
 
 	async fetch(request) {
@@ -319,9 +330,13 @@ export class ChatRoomDO {
 		const [client, server] = Object.values(pair);
 		server.accept();
 
+		const sid = crypto.randomUUID();
 		this.sessions.add(server);
+		this.meta.set(server, { sid, hello: null, last: {} });
 		server.addEventListener('close', () => {
 			this.sessions.delete(server);
+			this.meta.delete(server);
+			this.broadcast(JSON.stringify({ type: 'leave', sid }));
 			this.broadcastPresence();
 		});
 		server.addEventListener('message', (event) => this.onClientMessage(server, event.data));
@@ -337,6 +352,17 @@ export class ChatRoomDO {
 			// still receive live messages.
 		}
 
+		// Tell the socket its own id, then hand it the encrypted hello blobs of
+		// everyone already here so it can show their names after decrypting.
+		try {
+			server.send(JSON.stringify({ type: 'welcome', sid }));
+			for (const [ws, m] of this.meta) {
+				if (ws !== server && m.hello) server.send(JSON.stringify({ type: 'hello', sid: m.sid, c: m.hello }));
+			}
+		} catch {
+			/* the close handler cleans up */
+		}
+
 		this.broadcastPresence();
 		return new Response(null, { status: 101, webSocket: client });
 	}
@@ -347,28 +373,53 @@ export class ChatRoomDO {
 		this.broadcast(JSON.stringify({ type: 'presence', online: this.sessions.size }));
 	}
 
-	broadcast(data) {
+	broadcast(data, except = null) {
 		for (const ws of [...this.sessions]) {
+			if (ws === except) continue;
 			try {
 				ws.send(data);
 			} catch {
 				this.sessions.delete(ws);
+				this.meta.delete(ws);
 			}
 		}
 	}
 
 	async onClientMessage(socket, raw) {
-		// Clients only send lightweight control frames (ping). Message creation
+		// Clients only send lightweight control frames: ping, and the encrypted
+		// ephemeral frames (hello = display name, typing). Message creation
 		// always goes through POST /api/messages so auth and payload validation
 		// stay in one place.
-		if (typeof raw !== 'string') return;
+		if (typeof raw !== 'string' || raw.length > MAX_CLIENT_FRAME) return;
 		let msg;
 		try {
 			msg = JSON.parse(raw);
 		} catch {
 			return;
 		}
-		if (msg?.type === 'ping') socket.send(JSON.stringify({ type: 'pong', t: Date.now() }));
+		if (msg?.type === 'ping') {
+			socket.send(JSON.stringify({ type: 'pong', t: Date.now() }));
+			return;
+		}
+		if (RELAY_TYPES.has(msg?.type)) this.relayEphemeral(socket, msg.type, msg.c);
+	}
+
+	// Relay an opaque, browser-encrypted blob to every OTHER socket, tagged with
+	// the sender's random socket id. The blob is validated as base64 and
+	// size-capped, but never decoded, parsed, or stored in SQLite. The outgoing
+	// frame is rebuilt from scratch, so a client cannot smuggle extra fields
+	// (or a fake sid / message id) through the relay.
+	relayEphemeral(socket, type, c) {
+		const m = this.meta.get(socket);
+		if (!m || !this.sessions.has(socket)) return;
+		if (typeof c !== 'string' || !c || c.length > MAX_EPHEMERAL || !B64_RE.test(c)) return;
+
+		const now = Date.now();
+		if (now - (m.last[type] || 0) < RELAY_MIN_INTERVAL_MS) return; // flood guard
+		m.last[type] = now;
+
+		if (type === 'hello') m.hello = c; // memory only — replayed to later joiners
+		this.broadcast(JSON.stringify({ type, sid: m.sid, c }), socket);
 	}
 
 	// -- storage -------------------------------------------------------------

@@ -41,6 +41,43 @@
       <path d="M12 3 5 6v5.5c0 4.3 2.9 8.2 7 9.5 4.1-1.3 7-5.2 7-9.5V6l-7-3Z"></path>
       <path d="m9 12 2 2 4-4"></path>
     </symbol>
+    <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="11" cy="11" r="6.5"></circle>
+      <path d="m20 20-4.2-4.2"></path>
+    </symbol>
+    <symbol id="i-panel" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2.5"></rect>
+      <path d="M9 4.5v15"></path>
+    </symbol>
+    <symbol id="i-panel-r" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2.5"></rect>
+      <path d="M15 4.5v15"></path>
+    </symbol>
+    <symbol id="i-reply" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M9 14 4 9l5-5"></path>
+      <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"></path>
+    </symbol>
+    <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M6 6l12 12M18 6 6 18"></path>
+    </symbol>
+    <symbol id="i-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"></path>
+      <path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"></path>
+    </symbol>
+    <symbol id="i-external" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M14 4h6v6"></path>
+      <path d="M20 4 11 13"></path>
+      <path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"></path>
+    </symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15Z"></path>
+      <path d="M10 20.5a2 2 0 0 0 4 0"></path>
+    </symbol>
+    <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 4v11"></path>
+      <path d="m7 10 5 5 5-5"></path>
+      <path d="M5 20h14"></path>
+    </symbol>
   </svg>
 
   <main class="app">
@@ -90,6 +127,12 @@
           <span id="conn-state" class="pill" role="status" aria-live="polite">
             <i class="dot" aria-hidden="true"></i><span id="conn-text">connecting</span>
           </span>
+          <button id="info-btn" class="icon-btn" type="button" aria-label="Room info" title="Room info" aria-controls="room-panel" aria-expanded="false">
+            <svg class="icon" aria-hidden="true"><use href="#i-panel"></use></svg>
+          </button>
+          <button id="search-btn" class="icon-btn" type="button" aria-label="Search messages (Ctrl+K)" title="Search messages (Ctrl+K / ⌘K)" aria-controls="side-panel" aria-expanded="false">
+            <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+          </button>
           <button id="theme-btn" class="icon-btn" type="button" aria-label="Switch colour theme" title="Switch colour theme">
             <svg class="icon" aria-hidden="true"><use href="#i-theme"></use></svg>
           </button>
@@ -99,34 +142,149 @@
         </div>
       </header>
 
-      <div class="messages-wrap">
-        <div id="messages" class="messages" role="log" aria-live="polite" aria-relevant="additions"></div>
-        <button id="jump-latest" class="jump hidden" type="button" aria-label="Jump to the latest message">
-          <svg class="icon" aria-hidden="true"><use href="#i-down"></use></svg>
-          <span id="unread-label">new</span>
-        </button>
-      </div>
+      <div class="chat-body">
+        <!-- left: room info (desktop column ≥1200px, sheet below) -->
+        <aside id="room-panel" class="panel panel-left" aria-label="Room info">
+          <div class="panel-head">
+            <h2>Room</h2>
+            <button class="icon-btn icon-btn-sm panel-close" type="button" data-close="room-panel" aria-label="Hide room info" title="Hide room info">
+              <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+            </button>
+          </div>
+          <div class="panel-scroll">
+            <section class="panel-sec">
+              <div class="e2e">
+                <svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>
+                <div>
+                  <p class="e2e-title">End&#8209;to&#8209;end encrypted</p>
+                  <p class="e2e-sub">AES-256-GCM, key derived in this browser. Messages, names, replies and typing are ciphertext to the server.</p>
+                </div>
+              </div>
+            </section>
 
-      <form id="send-form" class="composer" autocomplete="off">
-        <div class="composer-box">
-          <label class="sr-only" for="message-input">Message</label>
-          <textarea id="message-input" rows="1" maxlength="4000" placeholder="Write an encrypted message…" spellcheck="true"></textarea>
-          <button id="send-btn" type="submit" class="btn btn-send" aria-label="Send message">
-            <svg class="icon" aria-hidden="true"><use href="#i-send"></use></svg>
-          </button>
+            <section class="panel-sec">
+              <h3>Messages</h3>
+              <p class="stat"><span id="msg-count">0</span><span class="stat-of"> / 500 retained</span></p>
+              <div class="meter" aria-hidden="true"><i id="msg-meter"></i></div>
+            </section>
+
+            <section class="panel-sec">
+              <h3>Online <span id="member-count" class="count-badge">0</span></h3>
+              <ul id="member-list" class="members"></ul>
+              <p id="member-note" class="note hidden"></p>
+            </section>
+
+            <section class="panel-sec">
+              <h3>Tools</h3>
+              <div class="tools">
+                <button id="notify-btn" class="btn btn-ghost" type="button">
+                  <svg class="icon" aria-hidden="true"><use href="#i-bell"></use></svg>
+                  <span id="notify-text">Enable notifications</span>
+                </button>
+                <button id="export-txt" class="btn btn-ghost" type="button">
+                  <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
+                  <span>Export .txt</span>
+                </button>
+                <button id="export-json" class="btn btn-ghost" type="button">
+                  <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
+                  <span>Export .json</span>
+                </button>
+              </div>
+              <p class="note">Exports are built in this browser from decrypted history — nothing is uploaded.</p>
+            </section>
+          </div>
+        </aside>
+
+        <div class="chat-main">
+          <div class="messages-wrap">
+            <div id="messages" class="messages" role="log" aria-live="polite" aria-relevant="additions"></div>
+            <button id="jump-latest" class="jump hidden" type="button" aria-label="Jump to the latest message">
+              <svg class="icon" aria-hidden="true"><use href="#i-down"></use></svg>
+              <span id="unread-label">new</span>
+            </button>
+          </div>
+
+          <form id="send-form" class="composer" autocomplete="off">
+            <div id="reply-bar" class="reply-bar hidden">
+              <svg class="icon" aria-hidden="true"><use href="#i-reply"></use></svg>
+              <div class="reply-bar-text">
+                <span class="reply-bar-label">Replying to <b id="reply-name"></b></span>
+                <span id="reply-snippet" class="reply-bar-snippet"></span>
+              </div>
+              <button id="reply-cancel" class="icon-btn icon-btn-sm" type="button" aria-label="Cancel reply" title="Cancel reply (Esc)">
+                <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+              </button>
+            </div>
+            <div class="composer-box">
+              <label class="sr-only" for="message-input">Message</label>
+              <textarea id="message-input" rows="1" maxlength="4000" placeholder="Write an encrypted message…" spellcheck="true"></textarea>
+              <button id="send-btn" type="submit" class="btn btn-send" aria-label="Send message">
+                <svg class="icon" aria-hidden="true"><use href="#i-send"></use></svg>
+              </button>
+            </div>
+            <div class="composer-foot">
+              <span id="typing" class="typing hidden" aria-live="polite"></span>
+              <span id="hint" class="hint">Enter to send · Shift+Enter for a new line · **bold** *italic* `code`</span>
+              <span id="char-count" class="counter"></span>
+            </div>
+          </form>
         </div>
-        <div class="composer-foot">
-          <span class="hint">Enter to send · Shift+Enter for a new line</span>
-          <span id="char-count" class="counter"></span>
-        </div>
-      </form>
+
+        <!-- right: search + links (desktop column ≥1200px, overlay sheet below) -->
+        <aside id="side-panel" class="panel panel-right" aria-label="Search and links">
+          <div class="panel-head">
+            <div class="tabs" role="tablist">
+              <button id="tab-search" class="tab active" type="button" role="tab" aria-selected="true" aria-controls="pane-search">Search</button>
+              <button id="tab-links" class="tab" type="button" role="tab" aria-selected="false" aria-controls="pane-links">Links <span id="link-count" class="count-badge">0</span></button>
+            </div>
+            <button class="icon-btn icon-btn-sm panel-close" type="button" data-close="side-panel" aria-label="Hide search panel" title="Hide (Esc)">
+              <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+            </button>
+          </div>
+
+          <div id="pane-search" class="pane" role="tabpanel" aria-labelledby="tab-search">
+            <div class="search-box">
+              <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+              <label class="sr-only" for="search-input">Search messages</label>
+              <input id="search-input" type="search" placeholder="Search decrypted history…" autocomplete="off" spellcheck="false">
+              <kbd class="kbd">Ctrl K</kbd>
+            </div>
+            <div class="filters">
+              <label class="sr-only" for="filter-sender">Sender</label>
+              <select id="filter-sender">
+                <option value="">Anyone</option>
+              </select>
+              <label class="check"><input id="filter-links" type="checkbox"> Has links</label>
+              <div class="dates">
+                <label for="filter-from">From</label>
+                <input id="filter-from" type="date">
+                <label for="filter-to">To</label>
+                <input id="filter-to" type="date">
+              </div>
+            </div>
+            <p id="search-status" class="search-status" role="status" aria-live="polite"></p>
+            <ol id="search-results" class="results"></ol>
+          </div>
+
+          <div id="pane-links" class="pane hidden" role="tabpanel" aria-labelledby="tab-links">
+            <p id="links-status" class="search-status"></p>
+            <ol id="link-list" class="results"></ol>
+          </div>
+        </aside>
+      </div>
+      <div id="scrim" class="scrim hidden" aria-hidden="true"></div>
     </section>
   </main>
 
-  <template id="tpl-copy">
-    <button class="copy-btn" type="button" aria-label="Copy message" title="Copy message">
-      <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>
-    </button>
+  <template id="tpl-actions">
+    <div class="msg-actions">
+      <button class="act-btn reply-btn" type="button" aria-label="Reply" title="Reply">
+        <svg class="icon" aria-hidden="true"><use href="#i-reply"></use></svg>
+      </button>
+      <button class="act-btn copy-btn" type="button" aria-label="Copy message" title="Copy message">
+        <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>
+      </button>
+    </div>
   </template>
 
   <template id="tpl-empty">

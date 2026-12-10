@@ -531,6 +531,145 @@ test('presence is broadcast on connect and on disconnect', async () => {
 	assert.equal(afterLeave[afterLeave.length - 1].online, 1, 'the count drops on disconnect');
 });
 
+// --- encrypted ephemeral frames: hello (presence names) + typing ----------
+
+async function loginCookie(env) {
+	const login = await call(env, '/api/login', { method: 'POST', body: { password: PASSWORD } });
+	return cookieFrom(login);
+}
+
+async function openSocket(env, cookie) {
+	let socket = null;
+	await withFakeWebSocketPair(async (created) => {
+		const res = await call(env, '/api/ws', { cookie, headers: { upgrade: 'websocket' } });
+		assert.equal(res.status, 101);
+		socket = created[0];
+	});
+	return socket;
+}
+
+const framesOf = (socket, type) => socket.sent.map((s) => JSON.parse(s)).filter((f) => f.type === type);
+const sendFrame = (socket, frame) => socket.emit('message', { data: JSON.stringify(frame) });
+
+test('each socket is told its own random socket id', async () => {
+	const env = makeEnv();
+	const cookie = await loginCookie(env);
+	const a = await openSocket(env, cookie);
+	const b = await openSocket(env, cookie);
+	const [wa] = framesOf(a, 'welcome');
+	const [wb] = framesOf(b, 'welcome');
+	assert.ok(wa && typeof wa.sid === 'string' && wa.sid.length >= 16, 'welcome carries a sid');
+	assert.ok(wb && wb.sid !== wa.sid, 'socket ids are unique');
+	assert.equal(wa.id, undefined, 'control frames never carry a message id (old clients ignore them)');
+});
+
+test('hello blobs are relayed opaque to other sockets, tagged by socket id, and not stored', async () => {
+	const env = makeEnv();
+	const cookie = await loginCookie(env);
+	const a = await openSocket(env, cookie);
+	const b = await openSocket(env, cookie);
+	const sidA = framesOf(a, 'welcome')[0].sid;
+	const blob = b64('\u0000opaque-encrypted-name\u00ff');
+
+	sendFrame(a, { type: 'hello', c: blob, n: 'Alice', id: 'spoofed', sid: 'spoofed' });
+
+	const got = framesOf(b, 'hello');
+	assert.equal(got.length, 1, 'the other socket receives the hello');
+	assert.deepEqual(got[0], { type: 'hello', sid: sidA, c: blob }, 'frame is rebuilt: only type, real sid and the untouched blob');
+	assert.equal(framesOf(a, 'hello').length, 0, 'the sender does not get its own hello back');
+
+	const room = env.instances.room;
+	assert.equal(room.ctx.storage.sql.tables.messages.length, 0, 'hello is never written to the messages table');
+	const list = await call(env, '/api/messages', { cookie });
+	assert.equal(list.json.messages.length, 0, 'hello never shows up in history');
+});
+
+test('a late joiner receives the encrypted hello of everyone already connected', async () => {
+	const env = makeEnv();
+	const cookie = await loginCookie(env);
+	const a = await openSocket(env, cookie);
+	const sidA = framesOf(a, 'welcome')[0].sid;
+	const blob = b64('alice-hello-ciphertext');
+	sendFrame(a, { type: 'hello', c: blob });
+
+	const late = await openSocket(env, cookie);
+	const got = framesOf(late, 'hello');
+	assert.deepEqual(got, [{ type: 'hello', sid: sidA, c: blob }]);
+});
+
+test('disconnect broadcasts leave by socket id and keeps the count frame compatible', async () => {
+	const env = makeEnv();
+	const cookie = await loginCookie(env);
+	const a = await openSocket(env, cookie);
+	const b = await openSocket(env, cookie);
+	const sidB = framesOf(b, 'welcome')[0].sid;
+	sendFrame(b, { type: 'hello', c: b64('bob') });
+
+	b.emit('close');
+	const leaves = framesOf(a, 'leave');
+	assert.deepEqual(leaves, [{ type: 'leave', sid: sidB }]);
+	const presence = framesOf(a, 'presence');
+	assert.deepEqual(presence[presence.length - 1], { type: 'presence', online: 1 }, 'presence frame shape unchanged');
+
+	// the departed socket's hello is forgotten — a new joiner does not see it
+	const c = await openSocket(env, cookie);
+	assert.equal(framesOf(c, 'hello').length, 0);
+});
+
+test('typing frames are relayed to others, throttled, and never stored', async () => {
+	const env = makeEnv();
+	const cookie = await loginCookie(env);
+	const a = await openSocket(env, cookie);
+	const b = await openSocket(env, cookie);
+	const sidA = framesOf(a, 'welcome')[0].sid;
+	const blob = b64('typing-ciphertext');
+
+	sendFrame(a, { type: 'typing', c: blob });
+	sendFrame(a, { type: 'typing', c: blob }); // inside the flood window → dropped
+	const got = framesOf(b, 'typing');
+	assert.equal(got.length, 1, 'only one typing frame passes the per-socket flood guard');
+	assert.deepEqual(got[0], { type: 'typing', sid: sidA, c: blob });
+	assert.equal(framesOf(a, 'typing').length, 0, 'the sender is not echoed');
+	assert.equal(env.instances.room.ctx.storage.sql.tables.messages.length, 0, 'typing is never stored');
+
+	// a late joiner gets no stale typing state
+	const late = await openSocket(env, cookie);
+	assert.equal(framesOf(late, 'typing').length, 0);
+});
+
+test('malformed ephemeral frames are dropped', async () => {
+	const env = makeEnv();
+	const cookie = await loginCookie(env);
+	const a = await openSocket(env, cookie);
+	const b = await openSocket(env, cookie);
+	const before = b.sent.length;
+
+	sendFrame(a, { type: 'hello', c: 'not base64!!' });
+	sendFrame(a, { type: 'hello', c: 'A'.repeat(1028) });
+	sendFrame(a, { type: 'hello', c: 42 });
+	sendFrame(a, { type: 'typing' });
+	sendFrame(a, { type: 'message', c: b64('sneaky') }); // messages only go through POST
+	a.emit('message', { data: 'x'.repeat(5000) });
+	a.emit('message', { data: '{not json' });
+
+	assert.equal(b.sent.length, before, 'nothing was relayed');
+	assert.equal(env.instances.room.ctx.storage.sql.tables.messages.length, 0, 'nothing was stored');
+});
+
+test('unauthenticated clients still cannot connect or post to the relay', async () => {
+	const env = makeEnv();
+	const noCookie = await call(env, '/api/ws', { headers: { upgrade: 'websocket' } });
+	assert.equal(noCookie.status, 401);
+	const forged = await call(env, '/api/ws', { cookie: 'egc_session=9999999999999.deadbeef', headers: { upgrade: 'websocket' } });
+	assert.equal(forged.status, 401);
+
+	// hitting the room object directly (bypassing the Worker) is rejected too
+	const room = env.CHAT_ROOM.get('room');
+	const direct = await room.fetch(new Request('https://chat.example.com/api/ws', { headers: { upgrade: 'websocket' } }));
+	assert.equal(direct.status, 401);
+	assert.equal(room.sessions.size, 0, 'no socket was registered');
+});
+
 // --- brute force protection ----------------------------------------------
 
 test('rate limits repeated failed logins', async () => {

@@ -36,6 +36,7 @@ KV namespace is needed at all** any more.
 **Key guarantees**
 - **No endpoint ever returns the password.** Login compares SHA-256 digests in constant time.
 - **Messages are encrypted before leaving the browser** (PBKDF2 key from password + AES-256-GCM). The Worker and the Durable Object only store opaque blobs.
+- **Presence names, typing indicators and reply references are ciphertext too.** Names and typing travel as encrypted ephemeral WebSocket frames that the room object relays with a random socket id and never parses or writes to SQLite; replies live inside the encrypted message payload.
 - **Session cookies are HttpOnly + Secure + SameSite=Lax** — JavaScript can't read them.
 - **Brute-force protection**: 8 failed attempts per IP per 10 min → 429. Counters live in `LoginGuardDO`, which is only reachable through a Worker stub — never from the public internet.
 - **WebSocket upgrades are authenticated** by the same session cookie; unauthenticated upgrades get 401.
@@ -76,6 +77,38 @@ The chat UI is a small design system rather than a pile of inline styles:
   sent half-finished. A character counter appears near the 4000-character limit.
 - **Presence** — the header shows how many browsers are attached to the room
   (a cheap `presence` frame the Durable Object broadcasts on connect/disconnect).
+  Each client also sends an encrypted `hello` frame with its display name; the
+  room object relays it as an opaque blob tagged with a random socket id (and
+  broadcasts `leave` by socket id), so members see *who* is online while the
+  server still sees no names.
+- **Search** — Ctrl/Cmd+K or the header search button. After unlock the client
+  fetches the full retained history (up to 500), decrypts it in the browser and
+  searches it locally: case-insensitive substring (works for Chinese), with
+  sender, date-range and "has links" filters. Matches are highlighted; clicking
+  a result scrolls to the message and flashes it. Escape closes. Queries never
+  leave the browser.
+- **Desktop layout** — at ≥1200 px the chat becomes three columns: room info on
+  the left (encryption status, online members by name, `x / 500` retained,
+  notifications and export), and Search | Links tabs on the right (every URL
+  from the decrypted history, newest first). Both panels collapse, and the
+  state is kept in `localStorage`. Narrower screens keep the single column and
+  open the panels as sheets.
+- **Replies** — reply to any message; the reference (message id, author,
+  snippet) is stored inside the encrypted payload and rendered as a quote that
+  jumps to the original.
+- **Mentions** — `@yourname` is highlighted, and the whole message is outlined.
+- **Lightweight Markdown** — `**bold**`, `*italic*`, `` `code` ``, fenced code
+  blocks and auto-linked `http(s)` URLs (`rel="noopener noreferrer"`). Rendering
+  builds DOM nodes from text — never `innerHTML` — so markup in a message is
+  shown literally.
+- **Typing indicator** — "X is typing…", sent as encrypted ephemeral frames
+  (at most one per 3 s, expires after ~5 s). The room object relays them
+  without storing them.
+- **Background tab** — while the tab is hidden, the title shows the unread
+  count. Optional desktop notifications (opt-in button) say only "New message",
+  never a name or text.
+- **Export** — download the decrypted history as `.txt` or `.json`, built
+  entirely in the browser.
 - **Light and dark themes** — every colour is a token; `light-dark()` follows
   the OS preference and the header button overrides it (the choice is stored in
   `localStorage`). No flash on load, no extra request.
@@ -95,7 +128,7 @@ The chat UI is a small design system rather than a pile of inline styles:
 | `public/_headers` | Security headers (CSP, nosniff, etc.) |
 | `wrangler.jsonc` | Bindings + DO class exports (no secrets, no resource IDs) |
 | `.gitignore` | Keeps `wrangler.toml` local-only, ignores node_modules |
-| `tests/worker.test.mjs` | 25 tests (runs in plain Node, no account) |
+| `tests/worker.test.mjs` | 32 tests (runs in plain Node, no account) |
 | `tests/smoke.mjs` | End-to-end checks against a real `wrangler dev` runtime |
 
 ## Deploy to Cloudflare (step by step)
@@ -134,8 +167,9 @@ Dashboard → your Worker → Settings → Variables & Secrets → **PASSWORD** 
 npm test
 ```
 
-25 tests cover auth, sessions, message ordering, the `since` cursor, history
-trimming, WebSocket upgrades, presence, broadcast fan-out, validation, rate
+32 tests cover auth, sessions, message ordering, the `since` cursor, history
+trimming, WebSocket upgrades, presence, broadcast fan-out, the encrypted
+hello/leave/typing relay (opaque, never stored, flood-guarded), validation, rate
 limiting, CORS, and that the password is never exposed by any endpoint.
 
 There is also an end-to-end check against a real local runtime:
@@ -170,7 +204,10 @@ LoginGuardDO: failed-login counters (Worker-stub only)
   secret. (The shared-password model above is by design.)
 - History is capped at 500 messages (older rows are trimmed). The WebSocket
   replay sends the newest 300; the REST endpoint returns the full retained
-  window.
+  window, which is what search, links and export use.
+- The server cannot read names or content, but it can still see metadata it
+  inherently handles: how many sockets are connected, when frames are sent and
+  how large they are (e.g. that *someone* is typing).
 - The room is a single Durable Object, so it is the natural limit for one
   busy room. Several rooms = one DO instance per room, selected by name.
 - The socket uses the standard (non-hibernating) WebSocket API, so the object
